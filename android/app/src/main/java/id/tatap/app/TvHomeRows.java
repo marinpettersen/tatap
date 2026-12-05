@@ -95,12 +95,21 @@ final class TvHomeRows {
     private int heroNewEp = 0;
     private final Runnable heroFromFocus = this::showHeroFromFocus;
 
+    /** HP (Figma Phone): kartu 108x144 dengan meta, hero kartu bergeser dengan titik, header 16dp. */
+    private final boolean phone;
+    private final ViewGroup heroDots;
+    private final List<JSONObject> heroPool = new ArrayList<>();
+    private int heroIndex = 0;
+    private Row heroPoolRow;
+
     TvHomeRows(Activity activity, RecyclerView rv, Host host) {
         this.activity = activity;
         this.rv = rv;
         this.host = host;
+        this.phone = !TvFocusHelper.isTv(activity);
         View parent = (View) rv.getParent();
         home = parent != null && parent.getId() == R.id.layout_tv_home ? parent : rv;
+        heroDots = home.findViewById(R.id.layout_hero_dots);
         heroImage = home.findViewById(R.id.iv_hero_backdrop);
         heroKicker = home.findViewById(R.id.tv_hero_kicker);
         heroTitle = home.findViewById(R.id.tv_hero_title);
@@ -110,11 +119,13 @@ final class TvHomeRows {
         heroFav = home.findViewById(R.id.btn_hero_fav);
         heroInfo = home.findViewById(R.id.btn_hero_info);
         setupHeroButtons();
+        if (phone) setupPhoneHeroSwipe();
         float d = activity.getResources().getDisplayMetrics().density;
         density = d;
-        int cardW = Math.round(132 * d);
+        int cardW = Math.round((phone ? 108 : 132) * d);
         // 160dp: kartu + judul + zoom fokus harus muat di bawah hero (±230dp di layar 540dp).
-        int posterH = Math.round(160 * d);
+        // HP: poster 108x144 sesuai Figma.
+        int posterH = Math.round((phone ? 144 : 160) * d);
         for (int i = 0; i < ROWS.length; i++) {
             AnimeAdapter a = new AnimeAdapter(activity);
             a.setCompactCard(cardW, posterH);
@@ -172,6 +183,9 @@ final class TvHomeRows {
     void setVisible(boolean visible) {
         home.setVisibility(visible ? View.VISIBLE : View.GONE);
         if (home != rv) rv.setVisibility(View.VISIBLE);
+        // HP: beranda dibungkus NestedScrollView agar hero ikut tergulir bersama baris.
+        View outer = (View) home.getParent();
+        if (outer != null && outer.getId() == R.id.sv_phone_home) outer.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     // ------------------------------------------------------------------ hero
@@ -279,6 +293,10 @@ final class TvHomeRows {
         heroItem = item;
 
         heroTitle.setText(item.optString("title", ""));
+        if (phone) {
+            setPhoneHero(item, row);
+            return;
+        }
         renderChips(item);
         String syn = item.optString("synopsis", "").replaceAll("<[^>]*>", "").trim();
         heroSynopsis.setText(syn);
@@ -326,6 +344,154 @@ final class TvHomeRows {
     private static String slugOf(JSONObject o) {
         String s = o.optString("id", "");
         return s.isEmpty() ? o.optString("slug", "") : s;
+    }
+
+    /** Hero HP: kicker, satu baris info mono, tombol "Tonton", gambar banner terang penuh. */
+    private void setPhoneHero(JSONObject item, Row row) {
+        boolean fromPool = row == heroPoolRow;
+        int ep = row.title.startsWith("Lanjutkan") ? item.optInt("episode", 0) : 0;
+        heroNewEp = ep > 0 && item.optBoolean("new_episode", false) ? ep + 1 : 0;
+        heroResumeEp = ep;
+        heroPlay.setText(heroNewEp > 0 ? "Tonton · Ep " + heroNewEp
+                : ep > 0 ? "Lanjutkan · Ep " + ep : "Tonton · Ep 1");
+        heroKicker.setText(fromPool ? "Sorotan musim ini" : row.title);
+        if (heroSynopsis != null) heroSynopsis.setVisibility(View.GONE);
+
+        if (heroChips != null) {
+            heroChips.removeAllViews();
+            List<String> parts = new ArrayList<>();
+            double score = item.optDouble("score", 0);
+            if (score > 0) parts.add("★ " + String.format(java.util.Locale.US, "%.1f", score));
+            String type = item.optString("type", "");
+            if (!type.isEmpty()) parts.add(type.toUpperCase(java.util.Locale.ROOT));
+            String eps = item.optString("eps", "");
+            String cnt = item.optString("eps_counter", "");
+            if (!eps.isEmpty() && !"?".equals(eps) && !"0".equals(eps)) parts.add(eps + " eps");
+            else if (!cnt.isEmpty() && !cnt.startsWith("?")) parts.add(cnt + " eps");
+            JSONArray genres = item.optJSONArray("genres");
+            for (int i = 0; genres != null && i < genres.length() && i < 2; i++) {
+                String g = genres.optString(i, "");
+                if (!g.isEmpty()) parts.add(g);
+            }
+            android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+            for (String part : parts) {
+                if (sb.length() > 0) {
+                    int at = sb.length();
+                    sb.append(" · ");
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(phone ? 0x99FFFFFF : Palette.textHint), at, sb.length(), 0);
+                }
+                int start = sb.length();
+                sb.append(part);
+                if (part.startsWith("★")) {
+                    sb.setSpan(new android.text.style.ForegroundColorSpan(Palette.accent), start, start + 1, 0);
+                }
+            }
+            TextView info = new TextView(activity);
+            info.setText(sb);
+            // HP: teks di atas gambar hero, jadi tetap terang di tema Terang.
+            info.setTextColor(phone ? 0xFFD6D3CD : Palette.textSecondary);
+            info.setTextSize(12);
+            info.setTypeface(android.graphics.Typeface.MONOSPACE);
+            info.setSingleLine(true);
+            info.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            heroChips.addView(info, new android.widget.LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            heroChips.setVisibility(parts.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        String banner = item.optString("banner", "");
+        String img = !banner.isEmpty() ? banner : item.optString("poster_hd", "");
+        if (img.isEmpty()) {
+            img = item.optString("poster", "").replace("/cover/medium/", "/cover/large/")
+                    .replace("/cover/small/", "/cover/large/");
+        }
+        if (heroImage != null && !img.equals(heroImageUrl)) {
+            heroImageUrl = img;
+            heroImage.setAlpha(1f);
+            ImageLoader.load(img, heroImage, 720, 400);
+        }
+        heroFavOn = "Favorit".equals(row.title);
+        renderHeroFav();
+        if (!heroFavOn) checkHeroFav(slugOf(item));
+        renderHeroDots();
+    }
+
+    /** Titik penanda hero HP: aktif 16x4dp, lainnya 4x4dp. */
+    private void renderHeroDots() {
+        if (heroDots == null) return;
+        heroDots.removeAllViews();
+        int n = heroPool.size();
+        heroDots.setVisibility(n > 1 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < n; i++) {
+            View dot = new View(activity);
+            boolean on = i == heroIndex && heroItem != null && heroPoolRow != null
+                    && slugOf(heroPool.get(i)).equals(slugOf(heroItem));
+            dot.setBackgroundResource(on ? R.drawable.bg_ph_dot_active : R.drawable.bg_ph_dot);
+            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                    Math.round((on ? 16 : 4) * density), Math.round(4 * density));
+            if (i > 0) lp.setMarginStart(Math.round(4 * density));
+            heroDots.addView(dot, lp);
+        }
+    }
+
+    /** HP: geser hero ke kiri/kanan di antara sorotan musim ini. */
+    private void stepHero(int delta) {
+        if (heroPool.size() < 2 || heroPoolRow == null) return;
+        heroIndex = (heroIndex + delta + heroPool.size()) % heroPool.size();
+        heroItem = null;
+        setHero(heroPool.get(heroIndex), heroPoolRow);
+    }
+
+    private void setupPhoneHeroSwipe() {
+        View card = home.findViewById(R.id.layout_hero_card);
+        if (card == null) return;
+        // Gambar ikut sudut membulat kartu (tanpa ini sudut atas gambar tampak terpotong lurus).
+        card.setClipToOutline(true);
+        final int slop = android.view.ViewConfiguration.get(activity).getScaledTouchSlop();
+        final float minSwipe = 48 * activity.getResources().getDisplayMetrics().density;
+        final float[] down = new float[2];
+        final boolean[] dragging = new boolean[1];
+        // Geser kiri/kanan dideteksi dari jarak, bukan kecepatan fling, dan scroll vertikal
+        // induk dicegah merebut sentuhan begitu gerakan lebih mendatar daripada tegak.
+        card.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    down[0] = ev.getRawX();
+                    down[1] = ev.getRawY();
+                    dragging[0] = false;
+                    v.setPressed(true);
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    float dx = ev.getRawX() - down[0], dy = ev.getRawY() - down[1];
+                    if (!dragging[0] && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                        dragging[0] = true;
+                        v.setPressed(false);
+                        if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+                    }
+                    if (dragging[0]) v.setTranslationX(dx * 0.35f);
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP: {
+                    float dx = ev.getRawX() - down[0], dy = ev.getRawY() - down[1];
+                    v.setPressed(false);
+                    v.animate().translationX(0f).setDuration(150).start();
+                    if (dragging[0]) {
+                        if (Math.abs(dx) >= minSwipe) stepHero(dx < 0 ? 1 : -1);
+                    } else if (Math.abs(dx) < slop && Math.abs(dy) < slop && heroItem != null) {
+                        activity.startActivity(AnimeAdapter.detailIntent(activity, heroItem));
+                    }
+                    dragging[0] = false;
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    v.setPressed(false);
+                    v.animate().translationX(0f).setDuration(150).start();
+                    dragging[0] = false;
+                    return true;
+                default:
+                    return true;
+            }
+        });
     }
 
     private static List<String> chipsOf(JSONObject o) {
@@ -388,7 +554,12 @@ final class TvHomeRows {
 
     private void renderHeroFav() {
         if (heroFav == null) return;
-        heroFav.setImageResource(heroFavOn ? R.drawable.ic_check : R.drawable.ic_add);
+        if (phone) {
+            heroFav.setImageResource(heroFavOn ? R.drawable.ic_ph_heart_filled : R.drawable.ic_ph_heart);
+            heroFav.setImageTintList(android.content.res.ColorStateList.valueOf(heroFavOn ? Palette.accent : Palette.text));
+        } else {
+            heroFav.setImageResource(heroFavOn ? R.drawable.ic_check : R.drawable.ic_add);
+        }
         heroFav.setContentDescription(heroFavOn ? "Hapus dari favorit" : "Tambah ke favorit");
     }
 
@@ -644,6 +815,20 @@ final class TvHomeRows {
         }
         shown.add(insertAt, row);
         rowsAdapter.notifyItemInserted(insertAt);
+        if (phone) {
+            // HP: hero = sorotan dari baris "Musim ini" (5 judul pertama, digeser dengan jari).
+            if (row.title.equals("Musim ini")) {
+                heroPool.clear();
+                heroPool.addAll(list.subList(0, Math.min(5, list.size())));
+                heroPoolRow = row;
+                heroIndex = 0;
+                heroItem = null;
+                setHero(heroPool.get(0), row);
+            } else if (heroItem == null) {
+                setHero(list.get(0), row);
+            }
+            return;
+        }
         if (insertAt == 0 && !list.isEmpty() && !isHeroButton(activity.getCurrentFocus())
                 && positionOf(activity.getCurrentFocus()) == null) {
             heroItem = null;
@@ -969,7 +1154,18 @@ final class TvHomeRows {
             lm.setInitialPrefetchItemCount(8);
             linear = lm;
             items.setLayoutManager(lm);
-            final int cardW = Math.round(132 * density);
+            final int cardW = Math.round((phone ? 108 : 132) * density);
+            if (phone) {
+                // Figma Phone: header 16sp medium + jumlah mono 12sp, tepi 16dp, jarak kartu 12dp.
+                View header = (View) title.getParent();
+                ViewGroup.MarginLayoutParams hlp = (ViewGroup.MarginLayoutParams) header.getLayoutParams();
+                hlp.leftMargin = hlp.rightMargin = Math.round(16 * density);
+                hlp.bottomMargin = Math.round(10 * density);
+                header.setLayoutParams(hlp);
+                title.setTextSize(16);
+                items.setPadding(Math.round(10 * density), 0, Math.round(10 * density), 0);
+                v.setPadding(0, Math.round(16 * density), 0, 0);
+            }
             // Kartu dipakai bersama semua baris: Grid = selebar kolom, baris geser = 132dp.
             items.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
                 @Override

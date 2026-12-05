@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HP (Figma Phone): navigasi bawah 64dp, permukaan dengan garis atas 1dp. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><solid android:color="?attr/kitBorder" /></shape></item>
+    <item android:top="1dp"><shape android:shape="rectangle"><solid android:color="?attr/kitSurface" /></shape></item>
+</layer-list>

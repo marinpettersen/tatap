@@ -109,7 +109,9 @@ public class DetailActivity extends Activity {
         Palette.apply(this);
         super.onCreate(savedInstanceState);
         newTvLayout = TvFocusHelper.useNewTvLayout(this);
-        setContentView(newTvLayout ? R.layout.activity_detail_tv : R.layout.activity_detail);
+        phone = !TvFocusHelper.isTv(this);
+        setContentView(newTvLayout ? R.layout.activity_detail_tv
+                : phone ? R.layout.activity_detail_phone : R.layout.activity_detail);
 
         slug = getIntent().getStringExtra("slug");
         autoplayPending = getIntent().getBooleanExtra("autoplay", false);
@@ -165,6 +167,7 @@ public class DetailActivity extends Activity {
                 + (sub != null && !sub.isEmpty() ? " · " + sub : "");
         tvTypeBadge.setText(badgeText);
         tvSlug.setText("Memuat episode...");
+        if (phone) updatePhoneStatLine();
 
         if (newTvLayout) {
             // TV: key art besar di latar. Banner landscape bila ada, poster sebagai cadangan.
@@ -178,6 +181,38 @@ public class DetailActivity extends Activity {
             }
         } else if (poster != null && !poster.isEmpty()) {
             ImageLoader.load(poster, ivPoster);
+        }
+        if (phone) {
+            // HP: banner AniList di atas, poster menumpang di kiri bawahnya.
+            android.widget.ImageView banner = findViewById(R.id.iv_detail_banner);
+            String b = getIntent().getStringExtra("banner");
+            String hd = getIntent().getStringExtra("poster_hd");
+            String art = b != null && !b.isEmpty() ? b : (hd != null && !hd.isEmpty() ? hd : poster);
+            if (banner != null && art != null && !art.isEmpty()) ImageLoader.load(art, banner, 720, 440);
+            View posterBox = findViewById(R.id.layout_detail_poster);
+            if (posterBox != null) posterBox.setClipToOutline(true);
+            ivPoster.setClipToOutline(true);
+            ivPoster.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), 6 * getResources().getDisplayMetrics().density);
+                }
+            });
+            if (poster != null && !poster.isEmpty()) {
+                ImageLoader.load(poster.replace("/cover/medium/", "/cover/large/").replace("/cover/small/", "/cover/large/"), ivPoster);
+            }
+            View fav = findViewById(R.id.btn_detail_fav);
+            if (fav != null) fav.setOnClickListener(v -> {
+                HapticHelper.performHeavyClick(v);
+                toggleBookmark();
+            });
+            checkBookmarkStatus();
+            showAllBtn = findViewById(R.id.btn_show_all_eps);
+            if (showAllBtn != null) showAllBtn.setOnClickListener(v -> {
+                HapticHelper.performTick(v);
+                showAllEpisodes = true;
+                updateEpisodeDisplay();
+            });
         }
 
         btnBack.setOnClickListener(v -> {
@@ -236,7 +271,7 @@ public class DetailActivity extends Activity {
         btnSortOrder.setOnClickListener(v -> {
             HapticHelper.performTick(v);
             isAscending = !isAscending;
-            btnSortOrder.setText(isAscending ? "Urut 1 – N" : "Urut N – 1");
+            btnSortOrder.setText(phone ? (isAscending ? "1–N" : "N–1") : isAscending ? "Urut 1 – N" : "Urut N – 1");
             updateEpisodeDisplay();
         });
 
@@ -327,9 +362,19 @@ public class DetailActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         boolean tv = TvFocusHelper.isTv(this);
         AnimeAdapter a = new AnimeAdapter(this);
-        a.setCompactCard(Math.round((tv ? 112 : 96) * d), Math.round((tv ? 150 : 128) * d));
+        a.setCompactCard(Math.round((tv ? 112 : 108) * d), Math.round((tv ? 150 : 144) * d));
         rv.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         rv.setAdapter(a);
+        if (phone && section instanceof ViewGroup && ((ViewGroup) section).getChildCount() > 0) {
+            // HP: judul sejajar tepi 16dp, kartu bergulir sampai tepi layar.
+            View head = ((ViewGroup) section).getChildAt(0);
+            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) head.getLayoutParams();
+            lp.setMarginStart(Math.round(16 * d));
+            head.setLayoutParams(lp);
+            section.setPadding(0, Math.round(24 * d), 0, 0);
+            rv.setPadding(Math.round(10 * d), 0, Math.round(10 * d), 0);
+            rv.setNestedScrollingEnabled(false);
+        }
         a.setData(items);
         section.setVisibility(View.VISIBLE);
         if (newTvLayout) setupTvSimilarSlide(section, rv);
@@ -473,6 +518,14 @@ public class DetailActivity extends Activity {
 
     private void updateQuickPlayButton() {
         int lastEp = lastPlayedEp();
+        if (phone && btnQuickPlay instanceof com.google.android.material.button.MaterialButton) {
+            com.google.android.material.button.MaterialButton mb = (com.google.android.material.button.MaterialButton) btnQuickPlay;
+            mb.setText(lastEp > 0 ? "Lanjutkan · Ep " + lastEp : "Tonton · Ep 1");
+            mb.setBackgroundTintList(android.content.res.ColorStateList.valueOf(Palette.accent));
+            mb.setTextColor(Palette.onAccent);
+            mb.setIconTint(android.content.res.ColorStateList.valueOf(Palette.onAccent));
+            return;
+        }
         if (newTvLayout && btnQuickPlay instanceof com.google.android.material.button.MaterialButton) {
             com.google.android.material.button.MaterialButton mb = (com.google.android.material.button.MaterialButton) btnQuickPlay;
             mb.setIconResource(R.drawable.ic_play);
@@ -556,7 +609,7 @@ public class DetailActivity extends Activity {
 
     /** Ringkasan di header episode TV: legenda + "N / M ditonton". */
     private void updateWatchedSummary() {
-        if (!newTvLayout) return;
+        if (!newTvLayout && !phone) return;
         TextView sum = findViewById(R.id.tv_ep_watched_summary);
         TextView legend = findViewById(R.id.tv_ep_legend);
         if (sum == null) return;
@@ -818,6 +871,7 @@ public class DetailActivity extends Activity {
                             }
                         }
                         tvSlug.setText(countStr);
+                        if (phone) updatePhoneStatLine();
                         setupEpisodeRanges(list);
                         updateEpisodeDisplay();
                         updateQuickPlayButton();
@@ -889,6 +943,18 @@ public class DetailActivity extends Activity {
             if (sourceVal != null && !sourceVal.trim().isEmpty()) {
                 metaParts.add("Sumber: " + sourceVal.trim());
             }
+            if (phone) {
+                // HP (Figma): "Studio Pierrot · Fall 2017", tanpa label dan sumber.
+                metaParts.clear();
+                if (studioVal != null && !studioVal.trim().isEmpty()) metaParts.add(studioVal.trim());
+                if (seasonVal != null && !seasonVal.trim().isEmpty()) {
+                    String sTxt = seasonVal.trim();
+                    if (yearVal != null && !yearVal.trim().isEmpty() && !sTxt.contains(yearVal.trim())) sTxt += " " + yearVal.trim();
+                    metaParts.add(sTxt);
+                } else if (yearVal != null && !yearVal.trim().isEmpty()) {
+                    metaParts.add(yearVal.trim());
+                }
+            }
             if (!metaParts.isEmpty()) {
                 tvInfoLine.setText(android.text.TextUtils.join(" · ", metaParts));
                 tvInfoLine.setVisibility(View.VISIBLE);
@@ -896,6 +962,8 @@ public class DetailActivity extends Activity {
                 tvInfoLine.setVisibility(View.GONE);
             }
         }
+
+        if (phone) updatePhoneStatLine();
 
         // Genre Chips
         if (llGenres != null && hsvGenres != null) {
@@ -938,10 +1006,12 @@ public class DetailActivity extends Activity {
                             TextView chip = new TextView(this);
                             chip.setText(genreName);
                             chip.setTextColor(Palette.textSecondary);
-                            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, newTvLayout ? 12f : 10.5f);
+                            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, newTvLayout || phone ? 12f : 10.5f);
                             // TV: chip bergaris tanpa isi (fokus diberi garis aksen oleh TvFocusHelper).
-                            chip.setBackgroundResource(newTvLayout ? R.drawable.bg_hero_chip : R.drawable.bg_detail_genre_chip);
-                            int padH = (int) (8 * getResources().getDisplayMetrics().density);
+                            chip.setBackgroundResource(phone ? R.drawable.bg_ph_genre_chip
+                                    : newTvLayout ? R.drawable.bg_hero_chip : R.drawable.bg_detail_genre_chip);
+                            if (phone) chip.setTypeface(android.graphics.Typeface.MONOSPACE);
+                            int padH = (int) ((phone ? 10 : 8) * getResources().getDisplayMetrics().density);
                             int padV = (int) (4 * getResources().getDisplayMetrics().density);
                             chip.setPadding(padH, padV, padH, padV);
                             chip.setFocusable(true);
@@ -989,9 +1059,9 @@ public class DetailActivity extends Activity {
         layoutSynopsis.setVisibility(View.VISIBLE);
         tvSynopsis.setText(synopsisText.trim());
         isSynopsisExpanded = false;
-        final int defaultLines = TvFocusHelper.isTv(this) && !newTvLayout ? 3 : 2;
+        final int defaultLines = phone || (TvFocusHelper.isTv(this) && !newTvLayout) ? 3 : 2;
         tvSynopsis.setMaxLines(defaultLines);
-        btnToggleSynopsis.setText("Selengkapnya ▼");
+        btnToggleSynopsis.setText(phone ? "Selengkapnya" : "Selengkapnya ▼");
 
         if (TvFocusHelper.isTv(this)) {
             TvFocusHelper.attachFocusScale(btnToggleSynopsis, 1.05f, 4f);
@@ -1002,10 +1072,15 @@ public class DetailActivity extends Activity {
             isSynopsisExpanded = !isSynopsisExpanded;
             if (isSynopsisExpanded) {
                 tvSynopsis.setMaxLines(Integer.MAX_VALUE);
-                btnToggleSynopsis.setText("Lipat ke Judul ▲");
+                btnToggleSynopsis.setText(phone ? "Lebih sedikit" : "Lipat ke Judul ▲");
             } else {
                 tvSynopsis.setMaxLines(defaultLines);
-                btnToggleSynopsis.setText("Selengkapnya ▼");
+                btnToggleSynopsis.setText(phone ? "Selengkapnya" : "Selengkapnya ▼");
+            }
+            if (phone) {
+                android.graphics.drawable.Drawable[] ds = btnToggleSynopsis.getCompoundDrawablesRelative();
+                if (ds[2] != null) ds[2].setLevel(0);
+                btnToggleSynopsis.animate().cancel();
             }
         };
 
@@ -1015,23 +1090,26 @@ public class DetailActivity extends Activity {
 
     private void setupEpisodeRanges(List<Integer> list) {
         if (rvEpisodeRanges == null) return;
-        if (list != null && list.size() > 100) {
+        showAllEpisodes = false;
+        if (list != null && list.size() > (phone ? 50 : 100)) {
             rvEpisodeRanges.setVisibility(View.VISIBLE);
             View sp = findViewById(R.id.space_ep_header);
             if (sp != null) sp.setVisibility(View.GONE);
             List<EpisodeRange> ranges = new ArrayList<>();
             int total = list.size();
-            int step = 100;
+            // HP (Figma): rentang 50 episode "1–50", tanpa chip Semua (kisi bisa dibuka penuh).
+            int step = phone ? 50 : 100;
             for (int s = 1; s <= total; s += step) {
                 int e = Math.min(s + step - 1, total);
-                ranges.add(new EpisodeRange(s, e, s + " - " + e, false));
+                String label = phone ? (s == e ? "Ep " + s : s + "\u2013" + e) : s + " - " + e;
+                ranges.add(new EpisodeRange(s, e, label, false));
             }
-            ranges.add(new EpisodeRange(1, total, "Semua (" + total + ")", true));
+            if (!phone) ranges.add(new EpisodeRange(1, total, "Semua (" + total + ")", true));
 
             int lastPlayedEp = lastPlayedEp();
             activeRange = ranges.get(0);
             if (lastPlayedEp > 0) {
-                for (int i = 0; i < ranges.size() - 1; i++) {
+                for (int i = 0; i < ranges.size() - (phone ? 0 : 1); i++) {
                     EpisodeRange r = ranges.get(i);
                     if (lastPlayedEp >= r.start && lastPlayedEp <= r.end) {
                         activeRange = r;
@@ -1065,7 +1143,60 @@ public class DetailActivity extends Activity {
         if (!isAscending) {
             Collections.reverse(displayList);
         }
+        if (phone && showAllBtn != null) {
+            // HP (Figma): 20 ubin dulu, lalu "Tampilkan semua (51–100)". Episode terakhir
+            // yang ditonton di luar 20 ubin pertama: langsung tampil semua.
+            int last = lastPlayedEp();
+            int idx = displayList.indexOf(last);
+            boolean cut = !showAllEpisodes && displayList.size() > 24 && idx < PHONE_EP_PREVIEW;
+            if (cut) {
+                String what = activeRange != null && !activeRange.isAll ? "(" + activeRange.label + ")"
+                        : "(" + displayList.size() + " episode)";
+                showAllBtn.setText("Tampilkan semua " + what);
+                displayList = new ArrayList<>(displayList.subList(0, PHONE_EP_PREVIEW));
+            }
+            showAllBtn.setVisibility(cut ? View.VISIBLE : View.GONE);
+        }
         adapter.setEpisodes(displayList);
+    }
+
+    private static final int PHONE_EP_PREVIEW = 20;
+    /** HP: tata letak Figma Phone (activity_detail_phone). */
+    private boolean phone = false;
+    private boolean showAllEpisodes = false;
+    private TextView showAllBtn;
+
+    /** Jumlah episode untuk teks HP: total dari eps_counter/eps, atau jumlah episode yang dimuat. */
+    private String phoneTotalEps() {
+        if (epsCounter != null && epsCounter.contains("/")) {
+            String t = epsCounter.substring(epsCounter.indexOf('/') + 1).trim();
+            if (!t.isEmpty() && !"?".equals(t)) return t;
+        }
+        if (eps != null && !eps.isEmpty() && !"?".equals(eps) && !"0".equals(eps)) return eps;
+        return String.valueOf(originalEpisodes.size());
+    }
+
+    /** HP: "★ 7.9 · TV · 170 eps" mono; bintang aksen, titik redup. */
+    private void updatePhoneStatLine() {
+        if (tvTypeBadge == null) return;
+        List<String> parts = new ArrayList<>();
+        if (score > 0) parts.add("★ " + String.format(Locale.US, "%.1f", score));
+        if (type != null && !type.isEmpty()) parts.add(type.toUpperCase(Locale.ROOT));
+        String total = phoneTotalEps();
+        if (!"0".equals(total)) parts.add(total + " eps");
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        for (String part : parts) {
+            if (sb.length() > 0) {
+                int at = sb.length();
+                sb.append(" · ");
+                sb.setSpan(new android.text.style.ForegroundColorSpan(Palette.textHint), at, sb.length(), 0);
+            }
+            int st = sb.length();
+            sb.append(part);
+            if (part.startsWith("★")) sb.setSpan(new android.text.style.ForegroundColorSpan(Palette.accent), st, st + 1, 0);
+        }
+        tvTypeBadge.setText(sb);
+        tvTypeBadge.setVisibility(sb.length() > 0 ? View.VISIBLE : View.GONE);
     }
 
     class EpisodeAdapter extends RecyclerView.Adapter<EpisodeAdapter.EpisodeViewHolder> {
@@ -1094,7 +1225,8 @@ public class DetailActivity extends Activity {
         @NonNull
         @Override
         public EpisodeViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = LayoutInflater.from(parent.getContext()).inflate(tvLayout ? R.layout.item_episode_tv : R.layout.item_episode, parent, false);
+            View view = LayoutInflater.from(parent.getContext()).inflate(tvLayout ? R.layout.item_episode_tv
+                    : phone ? R.layout.item_episode_phone : R.layout.item_episode, parent, false);
             return new EpisodeViewHolder(view);
         }
 
@@ -1127,6 +1259,7 @@ public class DetailActivity extends Activity {
             }
 
             if (tvLayout) bindTvEpisodeState(holder, ep);
+            else if (phone) bindPhoneEpisodeState(holder, ep);
 
             holder.itemView.setOnClickListener(v -> {
                 HapticHelper.performClick(v);
@@ -1177,11 +1310,48 @@ public class DetailActivity extends Activity {
             h.progress.setVisibility(View.VISIBLE);
         }
 
+        /**
+         * Ubin HP (Figma Phone): belum = permukaan terangkat; ditonton = permukaan biasa, nomor
+         * redup + ✓; sedang ditonton = garis aksen di bawah; episode terbaru yang masih tayang = titik hijau.
+         */
+        private void bindPhoneEpisodeState(EpisodeViewHolder h, int ep) {
+            boolean watched = cachedWatchedSet.contains(ep);
+            boolean current = ep == cachedLastPlayedEp && !watched;
+            h.tvBadge.setVisibility(View.GONE);
+            h.card.setCardBackgroundColor(watched ? Palette.surface : (Palette.light ? Palette.surface : Palette.surfaceElevated));
+            h.card.setStrokeColor(Palette.border);
+            h.tvTitle.setTypeface(android.graphics.Typeface.MONOSPACE, android.graphics.Typeface.BOLD);
+            h.tvTitle.setTextColor(watched ? Palette.textHint : Palette.text);
+            h.tvTitle.setText(String.valueOf(ep));
+            if (h.check != null) {
+                ((android.widget.ImageView) h.check).setColorFilter(Palette.textMuted);
+                h.check.setVisibility(watched ? View.VISIBLE : View.GONE);
+            }
+            if (h.newDot != null) {
+                boolean airing = status == null || !status.toLowerCase(Locale.ROOT).contains("finish");
+                boolean newest = airing && !originalEpisodes.isEmpty()
+                        && ep == originalEpisodes.get(originalEpisodes.size() - 1) && !watched && !current;
+                h.newDot.setVisibility(newest ? View.VISIBLE : View.GONE);
+            }
+            if (h.progress == null) return;
+            if (!current) {
+                h.progress.setVisibility(View.GONE);
+                return;
+            }
+            SharedPreferences sp = getSharedPreferences("tatap_player_prefs", Context.MODE_PRIVATE);
+            long pos = sp.getLong("prog_" + slug + "_" + ep, 0), dur = sp.getLong("dur_" + slug + "_" + ep, 0);
+            float f = dur > 0 ? Math.max(0.05f, Math.min(1f, pos / (float) dur)) : 1f;
+            ((LinearLayout.LayoutParams) h.progressFill.getLayoutParams()).weight = f;
+            ((LinearLayout.LayoutParams) h.progressRest.getLayoutParams()).weight = 1f - f;
+            h.progress.requestLayout();
+            h.progress.setVisibility(View.VISIBLE);
+        }
+
         class EpisodeViewHolder extends RecyclerView.ViewHolder {
             MaterialCardView card;
             TextView tvTitle;
             TextView tvBadge;
-            View check, progress, progressFill, progressRest;
+            View check, progress, progressFill, progressRest, newDot;
 
             public EpisodeViewHolder(@NonNull View itemView) {
                 super(itemView);
@@ -1192,6 +1362,7 @@ public class DetailActivity extends Activity {
                 progress = itemView.findViewById(R.id.layout_ep_progress);
                 progressFill = itemView.findViewById(R.id.v_ep_progress_fill);
                 progressRest = itemView.findViewById(R.id.v_ep_progress_rest);
+                newDot = itemView.findViewById(R.id.v_ep_new_dot);
                 if (tvLayout) TvFocusHelper.attachCardFocus(card);
                 else TvFocusHelper.attachFocusScale(itemView, 1.08f, 6f);
             }
@@ -1212,7 +1383,8 @@ public class DetailActivity extends Activity {
         @NonNull
         @Override
         public RangeViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_range_chip, parent, false);
+            View view = LayoutInflater.from(parent.getContext()).inflate(
+                    phone ? R.layout.item_range_chip_phone : R.layout.item_range_chip, parent, false);
             return new RangeViewHolder(view);
         }
 
@@ -1221,7 +1393,12 @@ public class DetailActivity extends Activity {
             EpisodeRange r = ranges.get(position);
             holder.tvLabel.setText(r.label);
             boolean isSel = (selectedRange != null && selectedRange.label.equals(r.label));
-            if (isSel) {
+            if (phone) {
+                // HP: pil aktif berisi warna teks, lainnya bergaris.
+                holder.card.setCardBackgroundColor(isSel ? Palette.text : android.graphics.Color.TRANSPARENT);
+                holder.card.setStrokeColor(isSel ? Palette.text : Palette.border);
+                holder.tvLabel.setTextColor(isSel ? Palette.bgRoot : Palette.textSecondary);
+            } else if (isSel) {
                 holder.card.setCardBackgroundColor(Palette.accentAlpha(0x24));
                 holder.card.setStrokeColor(Palette.accent);
                 holder.tvLabel.setTextColor(Palette.accent);
@@ -1234,6 +1411,7 @@ public class DetailActivity extends Activity {
                 HapticHelper.performTick(v);
                 selectedRange = r;
                 activeRange = r;
+                showAllEpisodes = false;
                 notifyDataSetChanged();
                 updateEpisodeDisplay();
             });
@@ -1284,6 +1462,16 @@ public class DetailActivity extends Activity {
                         }
                     }
                     runOnUiThread(() -> {
+                        if (phone && !list.isEmpty()) {
+                            // HP: chip pertama = seri yang sedang dibuka.
+                            try {
+                                JSONObject cur = new JSONObject();
+                                cur.put("current", true);
+                                cur.put("format", type != null && !type.isEmpty() ? type : "TV");
+                                cur.put("count", phoneTotalEps() + " ep");
+                                list.add(0, cur);
+                            } catch (Exception ignored) {}
+                        }
                         if (!list.isEmpty() && seasonAdapter != null && layoutSeasons != null) {
                             seasonAdapter.setRelations(list);
                             layoutSeasons.setVisibility(View.VISIBLE);
@@ -1314,7 +1502,8 @@ public class DetailActivity extends Activity {
         @NonNull
         @Override
         public SeasonViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_season_chip, parent, false);
+            View view = LayoutInflater.from(parent.getContext()).inflate(
+                    phone ? R.layout.item_season_chip_phone : R.layout.item_season_chip, parent, false);
             return new SeasonViewHolder(view);
         }
 
@@ -1330,8 +1519,26 @@ public class DetailActivity extends Activity {
 
             holder.tvBadge.setText(label.toUpperCase());
             holder.tvTitle.setText(relTitle);
+            if (phone) {
+                // HP (Figma): "Serial TV · 170 ep" (seri ini, aktif) lalu "Film · Judul".
+                boolean current = item.optBoolean("current", false);
+                String kind = phoneFormatLabel(relFormat);
+                holder.tvBadge.setText(current ? kind + " · " + item.optString("count", "") : kind + " · ");
+                holder.tvTitle.setText(current ? "" : relTitle);
+                holder.tvTitle.setVisibility(current ? View.GONE : View.VISIBLE);
+                holder.itemView.setBackgroundResource(current ? R.drawable.bg_ph_chip_active : R.drawable.bg_ph_chip);
+                int fg = current ? Palette.bgRoot : Palette.textSecondary;
+                holder.tvBadge.setTextColor(fg);
+                holder.tvTitle.setTextColor(fg);
+                if (current) {
+                    holder.itemView.setOnClickListener(null);
+                    return;
+                }
+            }
 
-            if ("PREQUEL".equalsIgnoreCase(relType)) {
+            if (phone) {
+                // warna sudah diatur di atas
+            } else if ("PREQUEL".equalsIgnoreCase(relType)) {
                 holder.tvBadge.setTextColor(Palette.accent); // Cyan
             } else if ("SEQUEL".equalsIgnoreCase(relType)) {
                 holder.tvBadge.setTextColor(0xFFC084FC); // Purple
@@ -1376,6 +1583,19 @@ public class DetailActivity extends Activity {
         }
     }
 
+    /** Label jenis untuk chip Musim HP. */
+    private static String phoneFormatLabel(String format) {
+        String f = format == null ? "" : format.toUpperCase(Locale.ROOT);
+        switch (f) {
+            case "TV": case "TV_SHORT": return "Serial TV";
+            case "MOVIE": return "Film";
+            case "OVA": return "OVA";
+            case "ONA": return "ONA";
+            case "SPECIAL": return "Spesial";
+            default: return f.isEmpty() ? "Serial" : format;
+        }
+    }
+
     private void checkBookmarkStatus() {
         if (slug == null || slug.isEmpty()) return;
         new Thread(() -> {
@@ -1403,6 +1623,15 @@ public class DetailActivity extends Activity {
 
     private void updateBookmarkUI(boolean bookmarked) {
         this.isBookmarked = bookmarked;
+        if (phone) {
+            android.widget.ImageView fav = findViewById(R.id.btn_detail_fav);
+            int icon = bookmarked ? R.drawable.ic_ph_heart_filled : R.drawable.ic_ph_heart;
+            if (fav != null) {
+                fav.setImageResource(icon);
+                fav.setImageTintList(android.content.res.ColorStateList.valueOf(bookmarked ? Palette.accent : Palette.text));
+                fav.setContentDescription(bookmarked ? "Hapus dari favorit" : "Tambah ke favorit");
+            }
+        }
         if (btnBookmark == null) return;
         if (newTvLayout && btnBookmark instanceof com.google.android.material.button.MaterialButton) {
             com.google.android.material.button.MaterialButton mb = (com.google.android.material.button.MaterialButton) btnBookmark;

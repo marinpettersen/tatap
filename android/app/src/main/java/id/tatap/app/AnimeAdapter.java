@@ -24,8 +24,45 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     private final Context context;
     private final List<JSONObject> items = new ArrayList<>();
 
+    /** HP: kartu poster Figma (item_anime_card_phone). TV tetap item_anime_card. */
+    private final boolean phone;
+
     public AnimeAdapter(Context context) {
         this.context = context;
+        this.phone = !TvFocusHelper.isTv(context);
+    }
+
+    // Mode pilih Koleksi di HP: ketuk kartu untuk memilih, bilah bawah menghapus yang terpilih.
+    public interface OnSelectionChanged { void onSelectionChanged(int count); }
+    private boolean selectionMode = false;
+    private final java.util.LinkedHashSet<String> selected = new java.util.LinkedHashSet<>();
+    private OnSelectionChanged selectionListener;
+    public void setOnSelectionChanged(OnSelectionChanged l) { selectionListener = l; }
+    public boolean isSelectionMode() { return selectionMode; }
+
+    public void setSelectionMode(boolean on, JSONObject first) {
+        selectionMode = on;
+        selected.clear();
+        if (on && first != null) selected.add(slugOf(first));
+        notifyDataSetChanged();
+        if (selectionListener != null) selectionListener.onSelectionChanged(selected.size());
+    }
+
+    public void selectAll() {
+        for (JSONObject o : items) if (!o.optBoolean("is_header", false)) selected.add(slugOf(o));
+        notifyDataSetChanged();
+        if (selectionListener != null) selectionListener.onSelectionChanged(selected.size());
+    }
+
+    public List<JSONObject> getSelectedItems() {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject o : items) if (selected.contains(slugOf(o))) out.add(o);
+        return out;
+    }
+
+    private static String slugOf(JSONObject o) {
+        String s = o.optString("id", "");
+        return s.isEmpty() ? o.optString("slug", "") : s;
     }
 
     /** Opsi kartu di Koleksi (hapus / pilih beberapa): lewat tekan lama, atau tombol titik tiga di HP. */
@@ -149,7 +186,8 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             View view = LayoutInflater.from(context).inflate(R.layout.item_lane_header, parent, false);
             return new HeaderViewHolder(view);
         } else {
-            View view = LayoutInflater.from(context).inflate(R.layout.item_anime_card, parent, false);
+            View view = LayoutInflater.from(context).inflate(
+                    phone ? R.layout.item_anime_card_phone : R.layout.item_anime_card, parent, false);
             AnimeViewHolder vh = new AnimeViewHolder(view);
             if (compactWidthPx > 0) {
                 ViewGroup.LayoutParams lp = view.getLayoutParams();
@@ -159,7 +197,12 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
                 ViewGroup.LayoutParams plp = posterBox.getLayoutParams();
                 plp.height = compactPosterHeightPx;
                 posterBox.setLayoutParams(plp);
-                vh.tvMeta.setVisibility(View.GONE);
+                if (posterBox instanceof RatioFrameLayout) ((RatioFrameLayout) posterBox).setFixedHeight(true);
+                if (!phone) vh.tvMeta.setVisibility(View.GONE);
+            }
+            if (phone) {
+                View posterBox = (View) vh.ivPoster.getParent();
+                posterBox.setClipToOutline(true);
             }
             return vh;
         }
@@ -358,6 +401,9 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
         if (TvFocusHelper.isTv(context)) {
             if (!posterHd.isEmpty()) poster = posterHd;
             else poster = poster.replace("/cover/medium/", "/cover/large/").replace("/cover/small/", "/cover/large/");
+        } else if (phone) {
+            // Kisi 2 kolom HP: poster ±470 px, cover "medium" (±100 px) tampak buram.
+            poster = poster.replace("/cover/medium/", "/cover/large/").replace("/cover/small/", "/cover/large/");
         }
         ImageLoader.load(poster, holder.ivPoster);
 
@@ -388,6 +434,94 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             HapticHelper.performClick(v);
             context.startActivity(detailIntent(context, item));
         });
+        if (phone) applyPhoneStyle(holder, item);
+    }
+
+    private static String mmss2(long sec) {
+        return String.format(Locale.US, "%02d:%02d", sec / 60, sec % 60);
+    }
+
+    /**
+     * Kartu HP (Figma Phone): badge hijau "Ep N baru" kiri atas, chip "Ep N" kiri bawah dan garis
+     * progres untuk riwayat; meta mono "sisa 09:12", "08:30 WIB" atau "★ 8.7 · TV · 10 eps".
+     */
+    private void applyPhoneStyle(AnimeViewHolder h, JSONObject item) {
+        h.tvBadgeType.setVisibility(View.GONE);
+        h.tvBadgeScore.setVisibility(View.GONE);
+        h.tvTitle.setMaxLines(2);
+        ViewGroup.LayoutParams tlp = h.tvTitle.getLayoutParams();
+        if (tlp.height != ViewGroup.LayoutParams.WRAP_CONTENT) {
+            tlp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+            h.tvTitle.setLayoutParams(tlp);
+        }
+        h.tvMeta.setVisibility(View.VISIBLE);
+        h.tvMeta.setTypeface(android.graphics.Typeface.MONOSPACE);
+        h.tvMeta.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+
+        int episode = item.optInt("episode", 0);
+        boolean newEp = episode > 0 && item.optBoolean("new_episode", false);
+        if (h.tvBadgeNew != null) {
+            h.tvBadgeNew.setVisibility(newEp ? View.VISIBLE : View.GONE);
+            if (newEp) h.tvBadgeNew.setText("Ep " + (episode + 1) + " baru");
+        }
+        h.tvBadgeEp.setBackgroundResource(R.drawable.bg_ph_badge_ep);
+        h.tvBadgeEp.setTextColor(0xFFFFFFFF);
+        h.tvBadgeEp.setVisibility(episode > 0 ? View.VISIBLE : View.GONE);
+        if (episode > 0) h.tvBadgeEp.setText("Ep " + episode);
+
+        long pos = item.optLong("progress", 0);
+        long dur = item.optLong("duration", 0);
+        boolean partial = pos > 0 && dur > pos;
+        if (h.pbEpProgress != null) {
+            h.pbEpProgress.setVisibility(partial ? View.VISIBLE : View.GONE);
+            if (partial) h.pbEpProgress.setProgress((int) (1000L * pos / dur));
+        }
+
+        String time = item.optString("time", "");
+        String meta;
+        if (partial) {
+            meta = "sisa " + mmss2(dur - pos);
+        } else if (episode > 0 && (newEp || item.has("played_at"))) {
+            // Hanya item Riwayat (punya played_at); kartu Jadwal juga membawa "episode".
+            meta = newEp ? "episode baru" : "lanjutkan";
+        } else if (!time.isEmpty()) {
+            meta = time.matches("\\d{1,2}[:.]\\d{2}") ? time.replace('.', ':') + " WIB" : time;
+        } else {
+            // "★ 8.7 · TV · 10 eps"; tanpa skor cukup "TV · 10 eps".
+            double sc = item.optDouble("score", 0);
+            String type = item.optString("type", "").toUpperCase(Locale.ROOT);
+            String eps = item.optString("eps", ""), cnt = item.optString("eps_counter", "");
+            StringBuilder m = new StringBuilder();
+            if (sc > 0) m.append("★ ").append(String.format(Locale.US, "%.1f", sc));
+            // Kartu baris Beranda (108dp) terlalu sempit untuk tipe; cukup skor dan jumlah episode.
+            boolean narrow = compactWidthPx > 0 && sc > 0;
+            if (!type.isEmpty() && !narrow) m.append(m.length() > 0 ? " · " : "").append(type);
+            if (!eps.isEmpty() && !"0".equals(eps) && !"?".equals(eps)) m.append(m.length() > 0 ? " · " : "").append(eps).append(" eps");
+            else if (!cnt.isEmpty()) m.append(m.length() > 0 ? " · " : "").append("Ep ").append(cnt);
+            meta = m.toString();
+        }
+        h.tvMeta.setText(meta);
+        h.tvMeta.setVisibility(meta.isEmpty() ? View.GONE : View.VISIBLE);
+
+        // Mode pilih Koleksi
+        boolean sel = selectionMode && selected.contains(slugOf(item));
+        if (h.ivSelect != null) {
+            h.ivSelect.setVisibility(selectionMode ? View.VISIBLE : View.GONE);
+            h.ivSelect.setImageResource(sel ? R.drawable.bg_ph_select_on : R.drawable.bg_ph_select_off);
+        }
+        if (h.vSelectRing != null) h.vSelectRing.setVisibility(sel ? View.VISIBLE : View.GONE);
+        if (selectionMode) {
+            if (h.ivMore != null) h.ivMore.setVisibility(View.GONE);
+            h.itemView.setOnLongClickListener(null);
+            h.itemView.setOnClickListener(v -> {
+                HapticHelper.performTick(v);
+                String s = slugOf(item);
+                if (!selected.remove(s)) selected.add(s);
+                int p = h.getBindingAdapterPosition();
+                if (p != RecyclerView.NO_POSITION) notifyItemChanged(p);
+                if (selectionListener != null) selectionListener.onSelectionChanged(selected.size());
+            });
+        }
     }
 
     /** Kartu Klasik TV. Dipanggil setelah applyBrowseStyle(null), jadi hanya menimpa yang berbeda. */
@@ -478,7 +612,9 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
     public static class AnimeViewHolder extends RecyclerView.ViewHolder {
         ImageView ivPoster;
         TextView tvTitle, tvMeta, tvBadgeEp, tvBadgeScore, tvBadgeType;
-        ImageView ivMore;
+        ImageView ivMore, ivSelect;
+        TextView tvBadgeNew;
+        View vSelectRing;
         android.widget.ProgressBar pbEpProgress;
 
         public AnimeViewHolder(@NonNull View itemView) {
@@ -491,6 +627,9 @@ public class AnimeAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> 
             tvBadgeType = itemView.findViewById(R.id.tv_badge_type);
             pbEpProgress = itemView.findViewById(R.id.pb_ep_progress);
             ivMore = itemView.findViewById(R.id.iv_more);
+            ivSelect = itemView.findViewById(R.id.iv_select);
+            tvBadgeNew = itemView.findViewById(R.id.tv_badge_new);
+            vSelectRing = itemView.findViewById(R.id.v_select_ring);
 
             if (itemView instanceof com.google.android.material.card.MaterialCardView) {
                 TvFocusHelper.attachCardFocus((com.google.android.material.card.MaterialCardView) itemView);

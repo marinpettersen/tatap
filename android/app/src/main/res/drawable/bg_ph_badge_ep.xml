@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HP (Figma Phone): badge episode di poster: hitam 54%. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+            <corners android:radius="4dp" />
+            <solid android:color="#8A000000" />
+        </shape>
